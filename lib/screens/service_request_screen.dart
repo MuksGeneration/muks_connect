@@ -473,6 +473,20 @@ class _ServiceRequestScreenState extends State<ServiceRequestScreen> {
                         ),
                       ),
                       IconButton(
+                        tooltip: 'Preview on Google Maps',
+                        icon: const Icon(Icons.map_rounded, size: 18, color: AppColors.primary),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () {
+                          if (_pinnedLocation != null) {
+                            LocationService.openInGoogleMaps(
+                              _pinnedLocation!.latitude,
+                              _pinnedLocation!.longitude,
+                              label: 'Service Request Pin',
+                            );
+                          }
+                        },
+                      ),
+                      IconButton(
                         tooltip: 'Re-detect GPS',
                         icon: const Icon(Icons.refresh_rounded, size: 18, color: AppColors.primary),
                         visualDensity: VisualDensity.compact,

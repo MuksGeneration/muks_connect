@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -32,6 +33,16 @@ class _BookingTrackingScreenState extends State<BookingTrackingScreen> {
   String? _requestId; // service_requests.id
   String? _jobId;
   Map<String, dynamic>? _job;
+
+  // Realtime subscription for live technician location tracking
+  StreamSubscription<List<Map<String, dynamic>>>? _jobSubscription;
+  bool _isUpdatingClientLocation = false;
+  bool _isBroadcastingTechLocation = false;
+  double? _customClientLat;
+  double? _customClientLng;
+  double? _customTechLat;
+  double? _customTechLng;
+  DateTime? _lastTechGpsUpdate;
 
   // Review state (customer -> professional; schema supports one direction)
   double _techRating = 5.0;
@@ -80,6 +91,12 @@ class _BookingTrackingScreenState extends State<BookingTrackingScreen> {
     }
   }
 
+  @override
+  void dispose() {
+    _jobSubscription?.cancel();
+    super.dispose();
+  }
+
   /// Resolve the real job behind a service request id (or a direct job id).
   Future<void> _loadJob() async {
     setState(() {
@@ -114,6 +131,7 @@ class _BookingTrackingScreenState extends State<BookingTrackingScreen> {
           _isLoadingJob = false;
         });
         _checkExistingReview();
+        _subscribeToJobRealtime();
       } else {
         // Request not yet accepted by the professional — waiting state.
         setState(() {
@@ -130,21 +148,190 @@ class _BookingTrackingScreenState extends State<BookingTrackingScreen> {
     }
   }
 
-  Future<void> _openNativeMapNavigation(double lat, double lng, String label) async {
-    final googleMapsUrl = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=$lat,$lng');
-    final geoUrl = Uri.parse('geo:$lat,$lng?q=$lat,$lng($label)');
+  /// Listen for real-time live location broadcasts on the jobs table
+  void _subscribeToJobRealtime() {
+    if (!_useBackend || _jobId == null) return;
+    _jobSubscription?.cancel();
     try {
-      if (await canLaunchUrl(geoUrl)) {
-        await launchUrl(geoUrl);
-      } else if (await canLaunchUrl(googleMapsUrl)) {
-        await launchUrl(googleMapsUrl, mode: LaunchMode.externalApplication);
-      } else {
-        await launchUrl(googleMapsUrl, mode: LaunchMode.platformDefault);
+      _jobSubscription = Supabase.instance.client
+          .from('jobs')
+          .stream(primaryKey: ['id'])
+          .eq('id', _jobId!)
+          .listen((data) {
+        if (!mounted || data.isEmpty) return;
+        final updatedRow = data.first;
+        setState(() {
+          if (_job != null) {
+            _job!['latitude'] = updatedRow['latitude'];
+            _job!['longitude'] = updatedRow['longitude'];
+            _job!['job_status'] = updatedRow['job_status'];
+            _lastTechGpsUpdate = DateTime.now();
+            _currentStep = switch (updatedRow['job_status'] as String?) {
+              'accepted' => 1,
+              'in_progress' => 2,
+              'completed' => 3,
+              _ => _currentStep,
+            };
+          }
+        });
+      });
+    } catch (e) {
+      debugPrint('Realtime job subscription error: $e');
+    }
+  }
+
+  /// User / Client pins or updates their location with live device GPS
+  Future<void> _pinOrUpdateClientLocation() async {
+    setState(() => _isUpdatingClientLocation = true);
+    try {
+      final loc = await LocationService.getCurrentLocation();
+      if (!mounted) return;
+
+      setState(() {
+        _customClientLat = loc.latitude;
+        _customClientLng = loc.longitude;
+        if (_job != null) {
+          final sr = _job!['service_requests'] as Map<String, dynamic>?;
+          if (sr != null) {
+            sr['latitude'] = loc.latitude;
+            sr['longitude'] = loc.longitude;
+          }
+        }
+      });
+
+      final reqId = _requestId ?? (_job?['service_request_id'] as String?);
+      if (_useBackend && reqId != null) {
+        await context.read<JobService>().updateRequestLocation(
+              serviceRequestId: reqId,
+              latitude: loc.latitude,
+              longitude: loc.longitude,
+            );
+      }
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.primary,
+            content: Text(
+              '📍 Location pinned! Updated to ${loc.formattedCoordinates} (±${loc.accuracyMeters.toStringAsFixed(0)}m)',
+            ),
+            action: SnackBarAction(
+              label: 'View in Maps',
+              textColor: Colors.white,
+              onPressed: () => LocationService.openInGoogleMaps(
+                loc.latitude,
+                loc.longitude,
+                label: 'Client Pinned Location',
+              ),
+            ),
+          ),
+        );
       }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not open map navigation: $e')),
+        SnackBar(
+          backgroundColor: Colors.red.shade700,
+          content: Text('Could not pin location: $e'),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isUpdatingClientLocation = false);
+      }
+    }
+  }
+
+  /// Service Provider / Technician broadcasts their live GPS location
+  Future<void> _broadcastTechnicianLocation() async {
+    setState(() => _isBroadcastingTechLocation = true);
+    try {
+      final loc = await LocationService.getCurrentLocation();
+      if (!mounted) return;
+
+      setState(() {
+        _customTechLat = loc.latitude;
+        _customTechLng = loc.longitude;
+        _lastTechGpsUpdate = DateTime.now();
+        if (_job != null) {
+          _job!['latitude'] = loc.latitude;
+          _job!['longitude'] = loc.longitude;
+        }
+      });
+
+      if (_useBackend && _jobId != null) {
+        await context.read<JobService>().updateJobLocation(
+              jobId: _jobId!,
+              latitude: loc.latitude,
+              longitude: loc.longitude,
+            );
+      }
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF2E7D32),
+            content: Text(
+              '📡 Live GPS broadcasted to customer: ${loc.formattedCoordinates} (±${loc.accuracyMeters.toStringAsFixed(0)}m)',
+            ),
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.red.shade700,
+          content: Text('Could not broadcast location: $e'),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isBroadcastingTechLocation = false);
+      }
+    }
+  }
+
+  /// Service provider follows location to client via Google Maps
+  Future<void> _followClientLocation(
+    double clientLat,
+    double clientLng,
+    double techLat,
+    double techLng,
+    String label,
+  ) async {
+    final ok = await LocationService.openGoogleMapsDirections(
+      destinationLat: clientLat,
+      destinationLng: clientLng,
+      originLat: techLat,
+      originLng: techLng,
+      label: label,
+    );
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not launch Google Maps navigation')),
+      );
+    }
+  }
+
+  /// User tracks service provider in Google Maps
+  Future<void> _trackProviderInGoogleMaps(
+    double techLat,
+    double techLng,
+    double clientLat,
+    double clientLng,
+  ) async {
+    final ok = await LocationService.openGoogleMapsDirections(
+      destinationLat: techLat,
+      destinationLng: techLng,
+      originLat: clientLat,
+      originLng: clientLng,
+      label: 'Service Provider Live Location',
+    );
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not launch Google Maps navigation')),
       );
     }
   }
@@ -512,13 +699,25 @@ class _BookingTrackingScreenState extends State<BookingTrackingScreen> {
               Builder(
                 builder: (context) {
                   final sr = _job?['service_requests'] as Map<String, dynamic>?;
-                  final double clientLat = (sr?['latitude'] as num?)?.toDouble() ?? 0.3476;
-                  final double clientLng = (sr?['longitude'] as num?)?.toDouble() ?? 32.5825;
-                  final bool hasGpsPin = sr?['latitude'] != null && sr?['longitude'] != null;
-                  final double techLat = clientLat + 0.0118;
-                  final double techLng = clientLng - 0.0084;
+                  final double clientLat = (sr?['latitude'] as num?)?.toDouble() ?? _customClientLat ?? 0.3476;
+                  final double clientLng = (sr?['longitude'] as num?)?.toDouble() ?? _customClientLng ?? 32.5825;
+                  final bool hasClientGpsPin = (sr?['latitude'] != null && sr?['longitude'] != null) ||
+                      (_customClientLat != null && _customClientLng != null);
+
+                  final double? dbTechLat = (_job?['latitude'] as num?)?.toDouble() ?? _customTechLat;
+                  final double? dbTechLng = (_job?['longitude'] as num?)?.toDouble() ?? _customTechLng;
+                  final bool hasRealTechGps = dbTechLat != null && dbTechLng != null;
+
+                  final double techLat = hasRealTechGps ? dbTechLat : (clientLat + 0.0118);
+                  final double techLng = hasRealTechGps ? dbTechLng : (clientLng - 0.0084);
+
                   final double distanceKm = LocationService.distanceInKm(techLat, techLng, clientLat, clientLng);
-                  final String coordStr = LocationService.formatCoordinates(clientLat, clientLng);
+                  final String clientCoordStr = LocationService.formatCoordinates(clientLat, clientLng);
+                  final String techCoordStr = LocationService.formatCoordinates(techLat, techLng);
+                  final int etaMins = (distanceKm * 3.5).round().clamp(3, 45);
+
+                  final currentUserRole = context.watch<AuthProvider>().user?.role ?? 'client';
+                  final bool isTechnician = currentUserRole == 'technician';
 
                   return Container(
                     decoration: BoxDecoration(
@@ -527,8 +726,8 @@ class _BookingTrackingScreenState extends State<BookingTrackingScreen> {
                       border: Border.all(color: AppColors.outlineVariant.withValues(alpha: 0.4)),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.04),
-                          blurRadius: 10,
+                          color: Colors.black.withValues(alpha: 0.05),
+                          blurRadius: 12,
                           offset: const Offset(0, 4),
                         ),
                       ],
@@ -537,49 +736,174 @@ class _BookingTrackingScreenState extends State<BookingTrackingScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        // Header info bar
+                        // 1. Client Pinned Location Bar
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                           color: AppColors.surfaceContainerLow,
                           child: Row(
                             children: [
                               Icon(
-                                hasGpsPin ? Icons.gps_fixed_rounded : Icons.location_on_rounded,
+                                hasClientGpsPin ? Icons.gps_fixed_rounded : Icons.location_on_rounded,
                                 size: 16,
-                                color: hasGpsPin ? AppColors.primary : AppColors.secondary,
+                                color: hasClientGpsPin ? AppColors.primary : AppColors.secondary,
                               ),
                               const SizedBox(width: 8),
                               Expanded(
-                                child: Text(
-                                  hasGpsPin ? 'Live GPS Pin: $coordStr' : 'Service Location: $coordStr',
-                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                                  overflow: TextOverflow.ellipsis,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      hasClientGpsPin ? 'User Pinned Site: $clientCoordStr' : 'Service Location: $clientCoordStr',
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    Text(
+                                      hasClientGpsPin ? 'Customer GPS verified' : 'Approximate location pin',
+                                      style: TextStyle(fontSize: 10, color: AppColors.onSurfaceVariant),
+                                    ),
+                                  ],
                                 ),
                               ),
                               Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                                 decoration: BoxDecoration(
-                                  color: hasGpsPin
+                                  color: hasClientGpsPin
                                       ? AppColors.primary.withValues(alpha: 0.12)
-                                      : Colors.amber.withValues(alpha: 0.15),
+                                      : Colors.amber.withValues(alpha: 0.18),
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
-                                  hasGpsPin ? 'LIVE GPS' : 'APPROX',
+                                  hasClientGpsPin ? 'PINNED GPS' : 'APPROX',
                                   style: TextStyle(
                                     fontSize: 9,
                                     fontWeight: FontWeight.bold,
-                                    color: hasGpsPin ? AppColors.primary : Colors.amber.shade900,
+                                    color: hasClientGpsPin ? AppColors.primary : Colors.amber.shade900,
                                   ),
                                 ),
+                              ),
+                              const SizedBox(width: 6),
+                              // Pin / Update My Location button
+                              IconButton(
+                                tooltip: 'Pin / Update My GPS',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                icon: _isUpdatingClientLocation
+                                    ? const SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
+                                      )
+                                    : const Icon(Icons.my_location_rounded, size: 18, color: AppColors.primary),
+                                onPressed: _isUpdatingClientLocation ? null : _pinOrUpdateClientLocation,
                               ),
                             ],
                           ),
                         ),
 
-                        // Map Simulation Canvas
+                        // 2. Service Provider Live Tracking Status Bar
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: hasRealTechGps
+                                ? const Color(0xFFE8F5E9)
+                                : const Color(0xFFF5F5F5),
+                            border: Border(
+                              top: BorderSide(color: AppColors.outlineVariant.withValues(alpha: 0.2)),
+                              bottom: BorderSide(color: AppColors.outlineVariant.withValues(alpha: 0.2)),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.directions_car_filled_rounded,
+                                size: 16,
+                                color: hasRealTechGps ? const Color(0xFF2E7D32) : Colors.blueGrey,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      hasRealTechGps
+                                          ? 'Technician GPS: $techCoordStr'
+                                          : 'Technician En Route (Live Tracking Active)',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold,
+                                        color: hasRealTechGps ? const Color(0xFF1B5E20) : Colors.black87,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    Text(
+                                      hasRealTechGps
+                                          ? (_lastTechGpsUpdate != null
+                                              ? 'Broadcast at ${DateFormat('hh:mm:ss a').format(_lastTechGpsUpdate!)}'
+                                              : 'Real-time broadcast from technician device')
+                                          : 'Awaiting next GPS broadcast',
+                                      style: TextStyle(
+                                        fontSize: 9,
+                                        color: hasRealTechGps ? const Color(0xFF2E7D32) : Colors.grey.shade600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: hasRealTechGps
+                                      ? const Color(0xFF2E7D32).withValues(alpha: 0.15)
+                                      : Colors.grey.withValues(alpha: 0.15),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  hasRealTechGps ? 'LIVE TRACK' : 'EN ROUTE',
+                                  style: TextStyle(
+                                    fontSize: 8,
+                                    fontWeight: FontWeight.bold,
+                                    color: hasRealTechGps ? const Color(0xFF1B5E20) : Colors.grey.shade700,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              // Technician can broadcast their live GPS location
+                              if (isTechnician)
+                                TextButton.icon(
+                                  onPressed: _isBroadcastingTechLocation ? null : _broadcastTechnicianLocation,
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  icon: _isBroadcastingTechLocation
+                                      ? const SizedBox(
+                                          width: 12,
+                                          height: 12,
+                                          child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF2E7D32)),
+                                        )
+                                      : const Icon(Icons.satellite_alt_rounded, size: 14, color: Color(0xFF2E7D32)),
+                                  label: Text(
+                                    _isBroadcastingTechLocation ? 'Sharing...' : 'Share GPS',
+                                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF2E7D32)),
+                                  ),
+                                )
+                              else
+                                IconButton(
+                                  tooltip: 'Refresh Technician GPS',
+                                  visualDensity: VisualDensity.compact,
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                                  icon: const Icon(Icons.refresh_rounded, size: 16, color: AppColors.primary),
+                                  onPressed: _loadJob,
+                                ),
+                            ],
+                          ),
+                        ),
+
+                        // 3. Map Simulation Canvas
                         SizedBox(
-                          height: 170,
+                          height: 180,
                           child: Stack(
                             fit: StackFit.expand,
                             children: [
@@ -593,20 +917,44 @@ class _BookingTrackingScreenState extends State<BookingTrackingScreen> {
                                 painter: _RoutePathPainter(),
                               ),
 
-                              // Technician en route marker
+                              // Distance Pill badge in center
+                              Center(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
+                                    boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 6)],
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.route_rounded, size: 12, color: AppColors.primary),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        '${distanceKm.toStringAsFixed(1)} km • ETA ~$etaMins mins',
+                                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppColors.primary),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+
+                              // Service Provider en route marker
                               Positioned(
-                                top: 36,
-                                left: 60,
+                                top: 28,
+                                left: 40,
                                 child: Column(
                                   children: [
                                     Container(
                                       padding: const EdgeInsets.all(8),
                                       decoration: BoxDecoration(
-                                        color: AppColors.primary,
+                                        color: hasRealTechGps ? const Color(0xFF2E7D32) : AppColors.primary,
                                         shape: BoxShape.circle,
                                         boxShadow: [
                                           BoxShadow(
-                                            color: AppColors.primary.withValues(alpha: 0.4),
+                                            color: (hasRealTechGps ? const Color(0xFF2E7D32) : AppColors.primary).withValues(alpha: 0.4),
                                             blurRadius: 8,
                                             spreadRadius: 2,
                                           ),
@@ -626,9 +974,9 @@ class _BookingTrackingScreenState extends State<BookingTrackingScreen> {
                                         borderRadius: BorderRadius.circular(4),
                                         boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4)],
                                       ),
-                                      child: const Text(
-                                        'Electrician En Route',
-                                        style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold),
+                                      child: Text(
+                                        hasRealTechGps ? 'Tech (Live GPS)' : 'Electrician En Route',
+                                        style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold),
                                       ),
                                     ),
                                   ],
@@ -637,8 +985,8 @@ class _BookingTrackingScreenState extends State<BookingTrackingScreen> {
 
                               // Pinned Client marker
                               Positioned(
-                                bottom: 24,
-                                right: 60,
+                                bottom: 20,
+                                right: 40,
                                 child: Column(
                                   children: [
                                     Container(
@@ -668,9 +1016,9 @@ class _BookingTrackingScreenState extends State<BookingTrackingScreen> {
                                         borderRadius: BorderRadius.circular(4),
                                         boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4)],
                                       ),
-                                      child: const Text(
-                                        'Job Site Pin',
-                                        style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold),
+                                      child: Text(
+                                        hasClientGpsPin ? 'User Pinned Site' : 'Job Site Pin',
+                                        style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold),
                                       ),
                                     ),
                                   ],
@@ -680,41 +1028,100 @@ class _BookingTrackingScreenState extends State<BookingTrackingScreen> {
                           ),
                         ),
 
-                        // Action Bar: ETA + Launch Navigation
+                        // 4. Action Bar: Follow Location & Track Provider in Google Maps
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                           decoration: BoxDecoration(
                             color: Colors.white,
                             border: Border(top: BorderSide(color: AppColors.outlineVariant.withValues(alpha: 0.3))),
                           ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 8,
                             children: [
                               Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
                                   const Icon(Icons.near_me_rounded, size: 16, color: AppColors.primary),
                                   const SizedBox(width: 6),
                                   Text(
-                                    '${distanceKm.toStringAsFixed(1)} km away • ETA ~${(distanceKm * 4).round().clamp(5, 30)} mins',
+                                    '${distanceKm.toStringAsFixed(1)} km away • ETA ~$etaMins mins',
                                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                                   ),
                                 ],
                               ),
-                              ElevatedButton.icon(
-                                onPressed: () => _openNativeMapNavigation(
-                                  clientLat,
-                                  clientLng,
-                                  'Muks Connect Site: $coordStr',
-                                ),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppColors.primary,
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                  visualDensity: VisualDensity.compact,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                ),
-                                icon: const Icon(Icons.directions_rounded, size: 16),
-                                label: const Text('Navigate', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  // User Pin button
+                                  OutlinedButton.icon(
+                                    onPressed: _isUpdatingClientLocation ? null : _pinOrUpdateClientLocation,
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                      visualDensity: VisualDensity.compact,
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                    ),
+                                    icon: _isUpdatingClientLocation
+                                        ? const SizedBox(
+                                            width: 12,
+                                            height: 12,
+                                            child: CircularProgressIndicator(strokeWidth: 2),
+                                          )
+                                        : const Icon(Icons.pin_drop_rounded, size: 14),
+                                    label: Text(
+                                      hasClientGpsPin ? 'Re-Pin Site' : 'Pin Site GPS',
+                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+
+                                  // Follow Location (Technician) OR Track Provider (User) in Google Maps
+                                  if (isTechnician)
+                                    ElevatedButton.icon(
+                                      onPressed: () => _followClientLocation(
+                                        clientLat,
+                                        clientLng,
+                                        techLat,
+                                        techLng,
+                                        'Client Site: $clientCoordStr',
+                                      ),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: AppColors.primary,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                        visualDensity: VisualDensity.compact,
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                      ),
+                                      icon: const Icon(Icons.navigation_rounded, size: 16),
+                                      label: const Text(
+                                        'Follow Client (Google Maps)',
+                                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                                      ),
+                                    )
+                                  else
+                                    ElevatedButton.icon(
+                                      onPressed: () => _trackProviderInGoogleMaps(
+                                        techLat,
+                                        techLng,
+                                        clientLat,
+                                        clientLng,
+                                      ),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: AppColors.primary,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                        visualDensity: VisualDensity.compact,
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                      ),
+                                      icon: const Icon(Icons.navigation_rounded, size: 16),
+                                      label: const Text(
+                                        'Track in Google Maps',
+                                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ],
                           ),

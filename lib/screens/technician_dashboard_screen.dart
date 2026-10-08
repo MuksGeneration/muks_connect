@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../constants/app_theme.dart';
 import '../constants/supabase_config.dart';
 import '../services/auth_provider.dart';
 import '../services/backend_service.dart';
+import '../services/location_service.dart';
 import '../services/notification_service.dart';
 
 class TechnicianDashboardScreen extends StatefulWidget {
@@ -49,6 +51,8 @@ class _TechnicianDashboardScreenState extends State<TechnicianDashboardScreen> {
       'title': 'Emergency Board Wiring',
       'client': 'David Mukula',
       'location': 'Wandegeya, Kampala',
+      'latitude': '0.3340',
+      'longitude': '32.5685',
       'payout': 'UGX 85,000',
       'type': 'residential',
     },
@@ -57,6 +61,8 @@ class _TechnicianDashboardScreenState extends State<TechnicianDashboardScreen> {
       'title': 'High-Voltage Transformer Inspection',
       'client': 'Kawanda Grid Substation',
       'location': 'Kawanda, Wakiso',
+      'latitude': '0.4182',
+      'longitude': '32.5375',
       'payout': 'UGX 450,000',
       'type': 'commercial_hv', // High-Voltage Commercial
     },
@@ -126,6 +132,8 @@ class _TechnicianDashboardScreenState extends State<TechnicianDashboardScreen> {
               (row['services']?['name'] as String?) ?? _shortDescription(row['description'] as String?),
           'client': row['customer']?['full_name'] as String? ?? 'Customer',
           'location': row['location'] as String? ?? '',
+          'latitude': row['latitude']?.toString() ?? '',
+          'longitude': row['longitude']?.toString() ?? '',
           'payout': amount != null ? 'UGX ${NumberFormat('#,###').format((amount as num).toInt())}' : 'Quote pending',
           'type': _isHighVoltage(row['description'] as String?, row['services']?['name'] as String?)
               ? 'commercial_hv'
@@ -769,9 +777,60 @@ class _TechnicianDashboardScreenState extends State<TechnicianDashboardScreen> {
                           'Client: ${job['client']!}',
                           style: AppTextStyles.bodyMedium.copyWith(color: AppColors.onSurfaceVariant, fontSize: 12.0),
                         ),
-                        Text(
-                          'Location: ${job['location']!}',
-                          style: AppTextStyles.bodyMedium.copyWith(color: AppColors.onSurfaceVariant, fontSize: 12.0),
+                        Row(
+                          children: [
+                            const Icon(Icons.location_on_rounded, size: 14, color: AppColors.secondary),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                job['location']!,
+                                style: AppTextStyles.bodyMedium.copyWith(color: AppColors.onSurfaceVariant, fontSize: 12.0),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            InkWell(
+                              onTap: () {
+                                final lat = double.tryParse(job['latitude'] ?? '');
+                                final lng = double.tryParse(job['longitude'] ?? '');
+                                if (lat != null && lng != null) {
+                                  LocationService.openGoogleMapsDirections(
+                                    destinationLat: lat,
+                                    destinationLng: lng,
+                                    label: job['title'],
+                                  );
+                                } else {
+                                  final query = Uri.encodeComponent(job['location']!);
+                                  launchUrl(
+                                    Uri.parse('https://www.google.com/maps/search/?api=1&query=$query'),
+                                    mode: LaunchMode.externalApplication,
+                                  );
+                                }
+                              },
+                              borderRadius: BorderRadius.circular(6),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: AppColors.primary.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.navigation_rounded, size: 12, color: AppColors.primary),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      'Maps',
+                                      style: AppTextStyles.labelMedium.copyWith(
+                                        color: AppColors.primary,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: AppSpacing.lg),
                         Row(
