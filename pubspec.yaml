@@ -1,0 +1,81 @@
+name: muks_connect
+description: "Connecting Uganda's Verified Electrical Professionals"
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # State Management
+  provider: ^6.0.0
+  
+  # Firebase
+  supabase_flutter: ^2.8.1
+  
+  # UI & Navigation
+  go_router: ^17.3.0
+  
+  # Image handling
+  image_picker: ^1.0.0
+  file_picker: ^12.3.0
+  cached_network_image: ^3.3.0
+  
+  # Forms & Validation
+  form_validator: ^2.1.1
+  
+  # Icons
+  cupertino_icons: ^1.0.2
+  
+  # Utilities
+  intl: ^0.20.2
+  connectivity_plus: ^7.1.1
+  geolocator: ^14.0.3
+  http: ^1.2.2
+  url_launcher: ^6.3.1
+  app_links: ^6.3.1
+  
+  # Loading & Error handling
+  shimmer: ^3.0.0
+  lottie: ^3.3.3
+  video_player: ^2.11.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.13.1
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/images/app_logo.png
+    - assets/images/avatar_alex.png
+    - assets/images/avatar_sarah.png
+    - assets/images/avatar_james.png
+    - assets/images/avatar_david.png
+    - assets/images/avatar_john.png
+    - assets/images/onboarding_illustration.png
+    - assets/videos/animation.mp4
+
+  # Fonts (uncomment when font files are added)
+  # fonts:
+  #   - family: Poppins
+  #     fonts:
+  #       - asset: assets/fonts/Poppins-Regular.ttf
+  #       - asset: assets/fonts/Poppins-Bold.ttf
+  #         weight: 700
+  #       - asset: assets/fonts/Poppins-SemiBold.ttf
+  #         weight: 600
+
+flutter_launcher_icons:
+  android: "launcher_icon"
+  ios: true
+  image_path: "assets/images/app_logo.png"
+  min_sdk_android: 31
