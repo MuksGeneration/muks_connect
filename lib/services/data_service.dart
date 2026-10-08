@@ -39,8 +39,8 @@ class ServiceRequest {
   final String date;
   final String location;
   final String providerName;
-  final double? latitude;
-  final double? longitude;
+  double? latitude;
+  double? longitude;
   String status; // 'Pending', 'Accepted', 'Completed', 'Cancelled'
 
   ServiceRequest({
@@ -324,6 +324,33 @@ class DataService extends ChangeNotifier {
         await fetchRealData();
       } catch (e) {
         debugPrint('Error updating request status in Supabase: $e');
+      }
+    }
+  }
+
+  Future<void> updateRequestLocation(String id, double latitude, double longitude) async {
+    final index = _requests.indexWhere((r) => r.id == id);
+    if (index != -1) {
+      _requests[index].latitude = latitude;
+      _requests[index].longitude = longitude;
+      notifyListeners();
+    }
+
+    if (SupabaseConfig.isConfigured) {
+      try {
+        final client = Supabase.instance.client;
+        await client
+            .from('service_requests')
+            .update({
+              'latitude': latitude,
+              'longitude': longitude,
+              'updated_at': DateTime.now().toIso8601String(),
+            })
+            .eq('id', id);
+
+        await fetchRealData();
+      } catch (e) {
+        debugPrint('Error updating request location in Supabase: $e');
       }
     }
   }
