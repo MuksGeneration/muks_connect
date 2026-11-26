@@ -1,0 +1,7 @@
+{
+  "name": "MUKS CONNECT",
+  "description": "Connecting Uganda's Verified Electrical Professionals — book ERA-verified electricians, technicians, and engineers with escrow payments and live GPS tracking.",
+  "requestFramePermissions": [
+    "geolocation"
+  ]
+}
