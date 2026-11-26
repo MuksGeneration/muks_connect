@@ -19,7 +19,14 @@ export const EmergencyDispatchModal: React.FC<{
   open: boolean;
   onClose: () => void;
 }> = ({ open, onClose }) => {
-  const { addServiceRequest, showToast, providers, startConversationWithProvider, user } = useApp();
+  const {
+    addServiceRequest,
+    updateRequestStatus,
+    showToast,
+    providers,
+    startConversationWithProvider,
+    user,
+  } = useApp();
   const navigate = useNavigate();
 
   const [step, setStep] = useState<'form' | 'scanning' | 'matched'>('form');
@@ -30,11 +37,14 @@ export const EmergencyDispatchModal: React.FC<{
   const [landmark, setLandmark] = useState('Opposite TotalEnergies Station');
   const [phone, setPhone] = useState('0772 812 094');
   const [statusStep, setStatusStep] = useState<'Accepted' | 'Arrived' | 'Started' | 'Finished'>('Accepted');
+  const [createdJobId, setCreatedJobId] = useState<string | null>(null);
   const [maskedCallOpen, setMaskedCallOpen] = useState(false);
 
   useEffect(() => {
     if (!open) {
       setStep('form');
+      setStatusStep('Accepted');
+      setCreatedJobId(null);
       setMaskedCallOpen(false);
     }
   }, [open]);
@@ -52,7 +62,7 @@ export const EmergencyDispatchModal: React.FC<{
 
     setStep('scanning');
     setTimeout(() => {
-      addServiceRequest({
+      const created = addServiceRequest({
         serviceType: `EMERGENCY: ${selectedHazard}`,
         description: `Emergency hazard reported (${selectedHazard}). Contact: ${phone}`,
         date: 'Immediate Dispatch',
@@ -74,6 +84,7 @@ export const EmergencyDispatchModal: React.FC<{
         hazardType: selectedHazard,
         jobCategory: 'residential',
       });
+      setCreatedJobId(created.id);
       setStep('matched');
     }, 1800);
   };
@@ -329,7 +340,18 @@ export const EmergencyDispatchModal: React.FC<{
                     <button
                       key={label}
                       type="button"
-                      onClick={() => setStatusStep(label)}
+                      onClick={() => {
+                        setStatusStep(label);
+                        if (createdJobId) {
+                          if (label === 'Finished') {
+                            updateRequestStatus(createdJobId, 'Completed', 'completed');
+                          } else if (label === 'Started') {
+                            updateRequestStatus(createdJobId, 'Accepted', 'in_progress');
+                          } else {
+                            updateRequestStatus(createdJobId, 'Accepted', 'accepted');
+                          }
+                        }
+                      }}
                       className={`flex flex-col items-center rounded-xl border px-2 py-2.5 text-[11px] font-bold transition-colors ${
                         active
                           ? 'border-[#00875A] bg-[#E8F5E9] text-[#1B5E20]'
@@ -348,11 +370,11 @@ export const EmergencyDispatchModal: React.FC<{
                   type="button"
                   onClick={() => {
                     onClose();
-                    navigate('/bookings');
+                    navigate(createdJobId ? `/bookings/${createdJobId}` : '/bookings');
                   }}
                   className="flex-1 rounded-xl border border-[#005AB3] px-4 py-3 text-xs font-extrabold text-[#005AB3] hover:bg-[#D6E3FF]/40"
                 >
-                  Open Live Requests
+                  Open Live Tracking
                 </button>
                 <button
                   type="button"

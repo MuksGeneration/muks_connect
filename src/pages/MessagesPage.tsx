@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ImagePlus, Search, Send, X } from 'lucide-react';
 import { AppShell, SafeAvatar } from '../components/Layout';
@@ -7,12 +7,20 @@ import { useApp } from '../context/AppContext';
 export const MessagesPage: React.FC = () => {
   const { conversations, messages, sendMessage, markConversationRead } = useApp();
   const [searchParams] = useSearchParams();
-  const initialConv = searchParams.get('conv') || conversations[0]?.id || '';
+  const convParam = searchParams.get('conv');
+  const initialConv = convParam || conversations[0]?.id || '';
 
   const [selectedConvId, setSelectedConvId] = useState(initialConv);
   const [search, setSearch] = useState('');
   const [draft, setDraft] = useState('');
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (convParam) {
+      setSelectedConvId(convParam);
+      markConversationRead(convParam);
+    }
+  }, [convParam, markConversationRead]);
 
   const filteredConversations = useMemo(() => {
     const q = search.trim().toLowerCase();

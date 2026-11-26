@@ -47,7 +47,8 @@ export const EraVerificationPage: React.FC = () => {
     }
 
     setSubmitting(true);
-    const baseName = pendingRegistration?.name || user?.displayName || 'David Mukula';
+    const rawName = pendingRegistration?.name || user?.displayName || 'David Mukula';
+    const baseName = rawName.replace(/\s*\([^)]*Class\s+[A-Z]\)$/, '').trim();
     await registerAccount({
       name: `${baseName} (${roleParam.toUpperCase()} - ${selectedClassMeta.badge})`,
       email: pendingRegistration?.email || user?.email || 'tech@muks.ug',

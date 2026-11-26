@@ -39,11 +39,12 @@ export const PaymentsPage: React.FC = () => {
 
   // URA EFRIS Calculator
   const [grossBoq, setGrossBoq] = useState('500000');
+  const [isCommercialTax, setIsCommercialTax] = useState(true);
   const [efrisInvoiceNo, setEfrisInvoiceNo] = useState<string | null>(null);
 
   const grossNum = Math.max(0, Number(grossBoq) || 0);
-  const vatAmount = 0; // Matches Flutter payments_screen.dart calculation (18% line displayed as 0% for standard residential or configurable)
-  const whtAmount = 0;
+  const vatAmount = isCommercialTax ? Math.round(grossNum * 0.18) : 0;
+  const whtAmount = isCommercialTax ? Math.round(grossNum * 0.06) : 0;
   const commissionFee = Math.round(grossNum * 0.1);
   const netPayout = Math.max(0, grossNum - vatAmount - whtAmount - commissionFee);
 
@@ -62,6 +63,10 @@ export const PaymentsPage: React.FC = () => {
     }
     if (!isDepositMode && amount < MINIMUM_WITHDRAWAL_UGX) {
       showToast(`Minimum withdrawal is ${formatUgx(MINIMUM_WITHDRAWAL_UGX)}.`, 'error');
+      return;
+    }
+    if (!isDepositMode && amount > availableBalance) {
+      showToast('Insufficient available wallet balance for cashout.', 'error');
       return;
     }
 
@@ -156,6 +161,37 @@ export const PaymentsPage: React.FC = () => {
               verification receipts for commercial BOQs.
             </p>
 
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCommercialTax(true);
+                  setEfrisInvoiceNo(null);
+                }}
+                className={`flex-1 rounded-xl py-2 text-xs font-bold ${
+                  isCommercialTax
+                    ? 'bg-[#005AB3] text-white'
+                    : 'border border-[#C0C6D6] bg-white text-[#414754]'
+                }`}
+              >
+                Commercial (18% VAT + 6% WHT)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCommercialTax(false);
+                  setEfrisInvoiceNo(null);
+                }}
+                className={`flex-1 rounded-xl py-2 text-xs font-bold ${
+                  !isCommercialTax
+                    ? 'bg-[#005AB3] text-white'
+                    : 'border border-[#C0C6D6] bg-white text-[#414754]'
+                }`}
+              >
+                Residential (0% Exempt)
+              </button>
+            </div>
+
             <div className="mt-4">
               <label className="mb-1.5 block text-xs font-bold text-[#1A1C1F]">
                 Enter Gross Bill of Quantities (UGX)
@@ -173,12 +209,12 @@ export const PaymentsPage: React.FC = () => {
 
             <div className="mt-4 space-y-2 text-xs tabular-nums">
               <div className="flex justify-between text-[#414754]">
-                <span>URA VAT (Standard Exempt / 0%)</span>
-                <span>+ {formatUgx(vatAmount)}</span>
+                <span>{isCommercialTax ? '18% URA VAT Amount' : 'URA VAT (Exempt 0%)'}</span>
+                <span>{isCommercialTax ? `- ${formatUgx(vatAmount)}` : formatUgx(0)}</span>
               </div>
               <div className="flex justify-between text-[#414754]">
-                <span>URA Withholding Tax (WHT)</span>
-                <span>- {formatUgx(whtAmount)}</span>
+                <span>{isCommercialTax ? '6% URA Withholding Tax (WHT)' : 'URA WHT (Exempt 0%)'}</span>
+                <span>{isCommercialTax ? `- ${formatUgx(whtAmount)}` : formatUgx(0)}</span>
               </div>
               <div className="flex justify-between text-[#BA1A1A]">
                 <span>10% Platform Commission Fee</span>

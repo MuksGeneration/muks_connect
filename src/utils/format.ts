@@ -29,4 +29,4 @@ export function buildGoogleMapsPinUrl(lat: number, lng: number, label?: string):
 }
 
 export const UGANDA_PHONE_REGEX = /^(?:\+?256|0)(77|78|76|86|70|75|74|85)\d{7}$/;
-export const NIRA_NIN_REGEX = /^[C][M|F][A-Z0-9]{12}$/;
+export const NIRA_NIN_REGEX = /^C[MF][A-Z0-9]{12}$/;

@@ -384,7 +384,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const switchWorkspaceRole = useCallback(
     (role: UserRole) => {
       setState((prev) => {
-        if (!prev.user) return prev;
+        if (!prev.user) {
+          const existing = prev.directoryUsers.find((u) => u.role === role);
+          const fallbackUser: UserProfile = existing || {
+            uid: `demo-${role}`,
+            email: `${role}@muks.ug`,
+            displayName:
+              role === 'admin'
+                ? 'Muks Operations Admin'
+                : role === 'customer'
+                  ? 'John Client'
+                  : role === 'engineer'
+                    ? 'Zart Electrical'
+                    : 'Joseph Kato',
+            phoneNumber: '+256 772 812 094',
+            role,
+            avatarUrl: role === 'customer' ? undefined : '/assets/images/avatar_john.png',
+            location: 'Kampala, Uganda',
+            isVerified: true,
+            verificationStatus: 'approved',
+            eraClass: role === 'engineer' ? 'Class A' : role !== 'customer' && role !== 'admin' ? 'Class D' : undefined,
+          };
+          return { ...prev, user: fallbackUser };
+        }
         return {
           ...prev,
           user: {
@@ -445,6 +467,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...prev,
         requests: [created, ...prev.requests],
         escrowLocked: req.paymentStatus === 'escrow' ? prev.escrowLocked + req.amountUgx : prev.escrowLocked,
+        transactions:
+          req.paymentStatus === 'escrow'
+            ? [
+                {
+                  id: `tx-${Date.now()}`,
+                  title: `${req.serviceType} — ${req.providerName} (Escrow Lock)`,
+                  type: 'payment_escrow',
+                  amountUgx: req.amountUgx,
+                  feeUgx: 0,
+                  status: 'HELD',
+                  createdAt: 'Just now',
+                  isCredit: true,
+                },
+                ...prev.transactions,
+              ]
+            : prev.transactions,
         notifications: [
           {
             id: `notif-${Date.now()}`,
@@ -809,17 +847,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   }, []);
 
-  const startConversationWithProvider = useCallback((provider: ElectricalProvider): string => {
-    let targetId = '';
-    setState((prev) => {
-      const existing = prev.conversations.find(
+  const startConversationWithProvider = useCallback(
+    (provider: ElectricalProvider): string => {
+      const existing = state.conversations.find(
         (c) => c.participantName.toLowerCase() === provider.name.toLowerCase(),
       );
       if (existing) {
-        targetId = existing.id;
-        return prev;
+        return existing.id;
       }
-      targetId = `conv-${provider.id}-${Date.now()}`;
+      const targetId = `conv-${provider.id}-${Date.now()}`;
       const newConv: Conversation = {
         id: targetId,
         participantName: provider.name,
@@ -829,13 +865,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         lastTimestamp: 'Now',
         unreadCount: 0,
       };
-      return {
-        ...prev,
-        conversations: [newConv, ...prev.conversations],
-      };
-    });
-    return targetId;
-  }, []);
+      setState((prev) => {
+        if (prev.conversations.some((c) => c.id === targetId)) return prev;
+        return {
+          ...prev,
+          conversations: [newConv, ...prev.conversations],
+        };
+      });
+      return targetId;
+    },
+    [state.conversations],
+  );
 
   const markConversationRead = useCallback((conversationId: string) => {
     setState((prev) => ({
